@@ -85,6 +85,46 @@ searxng:
     limits:
       cpu: 500m
       memory: 512Mi
+  # QA-only experiment: DDGS (deedy5/ddgs, its `ddgs api` server) as a
+  # sidecar in the SearXNG pod, listening on 127.0.0.1 only, registered in
+  # SearXNG as the engine "ddgs text" (category ddgs, disabled). Only a query
+  # that names it (engines=ddgs text) reaches it; the MCP server's queries
+  # (categories=general/news) never do. DDGS's news results are not
+  # registered: SearXNG's json_engine has no field for a publication date.
+  # DDGS sends its outbound requests with browser impersonation (primp,
+  # random browser and OS fingerprint per client). See README, "DDGS
+  # experiment". Off renders nothing of DDGS.
+  ddgs:
+    enabled: false
+    # No published DDGS image exists; the sidecar installs the pinned,
+    # hash-locked files/ddgs-requirements.txt (ddgs[api]==9.16.1) from PyPI
+    # into an emptyDir on start.
+    image:
+      repository: python
+      tag: "3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+      pullPolicy: IfNotPresent
+    port: 4479
+    # SearXNG's limit for one DDGS answer; DDGS waits up to 5 s per backend.
+    timeoutSeconds: 8
+    # The sidecar's own, independent of searxng.securityContext: the Python
+    # image runs as root by default.
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      runAsGroup: 65534
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 384Mi
 
 # Stage two of `extract` (and of the crawlers): headless Chromium for pages
 # plain HTTP cannot read. A small install can run HTTP-only with

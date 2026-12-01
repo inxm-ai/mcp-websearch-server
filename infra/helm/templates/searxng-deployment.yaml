@@ -69,8 +69,66 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+        {{- with .Values.searxng.ddgs }}
+        {{- if .enabled }}
+        # QA-only experiment (searxng.ddgs). Bound to 127.0.0.1 and no
+        # containerPort: only SearXNG, in this pod, reaches it. No probes, and
+        # the script never exits, so a failed install or a crashed server
+        # never takes the pod (and with it normal search) out of the Service.
+        - name: ddgs
+          image: {{ .image.repository }}:{{ .image.tag }}
+          imagePullPolicy: {{ .image.pullPolicy }}
+          {{- with .securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: HOME
+              value: /ddgs
+            - name: TMPDIR
+              value: /ddgs/tmp
+            - name: PYTHONPATH
+              value: /ddgs/site
+            - name: PIP_NO_CACHE_DIR
+              value: "1"
+            - name: PIP_DISABLE_PIP_VERSION_CHECK
+              value: "1"
+            - name: DDGS_PORT
+              value: {{ .port | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              mkdir -p "$TMPDIR"
+              until pip install --require-hashes --no-deps --only-binary :all: \
+                  --target /ddgs/site -r /etc/ddgs/requirements.txt; do
+                echo "ddgs: install failed, retrying in 30s" >&2
+                sleep 30
+              done
+              while true; do
+                python -m uvicorn ddgs.api_server:fastapi_app --host 127.0.0.1 --port "$DDGS_PORT"
+                echo "ddgs: server exited with $?, restarting in 5s" >&2
+                sleep 5
+              done
+          volumeMounts:
+            - name: ddgs
+              mountPath: /ddgs
+            - name: settings
+              mountPath: /etc/ddgs/requirements.txt
+              subPath: ddgs-requirements.txt
+              readOnly: true
+          {{- with .resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+        {{- end }}
       volumes:
         - name: settings
           configMap:
             name: {{ include "mcp-websearch-server-chart.searxngName" . }}
+        {{- if .Values.searxng.ddgs.enabled }}
+        - name: ddgs
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- end }}
 {{- end }}

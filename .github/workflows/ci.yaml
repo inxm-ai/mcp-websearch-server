@@ -34,6 +34,8 @@ jobs:
       - run: helm lint infra/helm
       - run: helm template mcp-websearch-server infra/helm >/dev/null
       - run: bash scripts/test-searxng-settings.sh
+      # The QA-only DDGS experiment: off renders nothing, on stays localhost-only.
+      - run: bash scripts/test-ddgs-experiment.sh
       # Routing, and the shared-space and customer renders.
       - run: bash scripts/test-networking-mode.sh
 

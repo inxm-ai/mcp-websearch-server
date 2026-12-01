@@ -45,6 +45,9 @@ credentials or cookies are carried between pages.
   `searxng.defaultLanguage` (default `en`): with SearXNG's own default, Bing
   gets no market and can answer in another language. `SEARCH_MAX_LANGUAGES`
   comes from `searxng.maxLanguages` (default 4).
+- **DDGS experiment** (`searxng.ddgs.enabled`, default `false`; QA only):
+  [DDGS](https://github.com/deedy5/ddgs) 9.16.1's `ddgs api` as a sidecar in
+  the SearXNG pod, see below. Off, the chart renders nothing of it.
 - **Chromium** ships in the image and renders with its own sandbox on: the
   server runs as a non-root user (UID 10001), and with `render.enabled` the
   chart lets the pod create the user namespaces that sandbox needs (seccomp
@@ -59,6 +62,43 @@ credentials or cookies are carried between pages.
   below.
 
 Nothing is stored: the search cache lives in the server process's memory.
+
+## DDGS experiment (QA only)
+
+The question: does DDGS find relevant URLs, or dated news, that the engines
+above miss from the same egress IP? With `searxng.ddgs.enabled=true`:
+
+- DDGS runs in the SearXNG pod, listening on `127.0.0.1:4479` only, with no
+  container port and no Service. No DDGS image is published, so the sidecar
+  installs `infra/helm/files/ddgs-requirements.txt` (`ddgs[api]==9.16.1` and
+  its dependencies, hash-locked) from PyPI into an `emptyDir` on start. It has
+  no probes and restarts its own server, so a failed install or a crash never
+  takes the pod, and with it normal search, out of the Service.
+- **DDGS sends its outbound requests with browser impersonation**: its HTTP
+  client (primp) picks a random browser and OS TLS/HTTP fingerprint per
+  client. Its backends see the pod's egress IP: for text Brave, DuckDuckGo,
+  Grokipedia, Mojeek, Startpage, Wikipedia and Yahoo; for news Bing,
+  DuckDuckGo and Yahoo (9.16.1, tried in random order until enough results).
+- SearXNG gets one engine, `ddgs text` (`json_engine` over `/search/text`),
+  in its own category `ddgs` and `disabled: true`. The MCP server only ever
+  sends `categories=general` or `news`, so it never reaches DDGS, not even as
+  a fallback; only a query naming it does (`engines=ddgs text`).
+  `time_range` maps to DDGS's `timelimit` (`d`/`w`/`m`/`y`); the region is
+  fixed to `us-en`.
+- DDGS news is not registered: `json_engine` maps only url, title, content
+  and thumbnail, so DDGS's `date` would be dropped. Keeping it needs a custom
+  SearXNG engine. The comparison reads `/search/news` from the sidecar
+  directly instead.
+- DDGS answers HTTP 500 `{"detail": "Search failed: No results found."}` both
+  when its backends block it and when they find nothing, and accepts an
+  invalid `timelimit` silently. SearXNG reports the 500 as `ddgs text: HTTP
+  error` in `unresponsive_engines`, never as an empty result, and then skips
+  the engine for a few seconds (`Suspended`).
+
+`scripts/ddgs-qa-compare.py` compares the same general and recent-news
+queries against the baseline engines and DDGS alone, from inside the SearXNG
+pod; its docstring has the commands. Relevance is a judgment: label the
+unique URLs it lists and pass the labels to `report`.
 
 ## Telemetry
 
