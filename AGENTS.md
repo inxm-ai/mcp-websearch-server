@@ -63,6 +63,14 @@ merge it when the `image` check is green.
 - Don't add a build argument that changes the bridge registry: this repo's
   deploy builds on GHCR.
 
+## SearXNG version
+
+`infra/helm/values.yaml` pins upstream SearXNG by its dated tag
+(`searxng.image`). Dependabot opens a weekly PR when a newer tag is out.
+Keep `repository` and `tag` as literal keys under `image`: that is the shape
+Dependabot reads. CI renders the chart but never starts SearXNG, so a green
+bump PR says nothing about the new image itself.
+
 ## Publishing
 
 `build-and-publish.yaml` runs on merge to `main` (and on tags): after

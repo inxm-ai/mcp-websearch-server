@@ -4,6 +4,12 @@ updates:
     directory: /
     schedule:
       interval: daily
+  # The SearXNG image in the chart values. SearXNG publishes almost daily,
+  # so weekly keeps it to one bump PR a week.
+  - package-ecosystem: docker
+    directory: /infra/helm
+    schedule:
+      interval: weekly
   # Workflows pin each action to a commit (with its version in a comment);
   # this keeps the pins current.
   - package-ecosystem: github-actions
