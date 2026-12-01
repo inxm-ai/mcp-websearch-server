@@ -73,6 +73,7 @@ searxng:
     - bing
     - bing news
     - google news
+    - yahoo
   # SearXNG's pod and container security settings, empty by default. INXM's
   # shared space sets ones that pass Pod Security "restricted".
   podSecurityContext: {}
