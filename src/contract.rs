@@ -8,8 +8,24 @@
 //! this: a tool returning a bare `String` or `CallToolResult` fails the
 //! harness.
 
+use rmcp::model::MetaObject;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+/// Tool `_meta` key: how many seconds a caller should wait for one call
+/// before giving up. Tools without it finish within the caller's default.
+pub const MAX_DURATION_META_KEY: &str = "inxm.ai/maxDurationSeconds";
+
+/// How long to wait for `web_research`: a `pro` run makes up to 6 searches
+/// and reads up to 16 sources before it writes.
+pub const RESEARCH_MAX_DURATION_SECS: u64 = 300;
+
+/// A tool's `_meta` declaring `seconds` as its longest call.
+pub fn max_duration_meta(seconds: u64) -> MetaObject {
+    let mut meta = MetaObject::new();
+    meta.insert(MAX_DURATION_META_KEY.to_string(), seconds.into());
+    meta
+}
 
 /// Which kind of results `search` looks for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

@@ -17,9 +17,9 @@ use tracing::{field, Instrument};
 use crate::address_policy::loggable_url;
 use crate::config::Config;
 use crate::contract::{
-    CrawlCompanyRequest, CrawlRequest, DownloadRequest, DownloadedFile, ExtractRequest,
-    ExtractResponse, ResearchRequest, ResearchResult, SearchRequest, SearchResponse,
-    SocialMediaRequest, SocialMediaSearchResults,
+    max_duration_meta, CrawlCompanyRequest, CrawlRequest, DownloadRequest, DownloadedFile,
+    ExtractRequest, ExtractResponse, ResearchRequest, ResearchResult, SearchRequest,
+    SearchResponse, SocialMediaRequest, SocialMediaSearchResults, RESEARCH_MAX_DURATION_SECS,
 };
 use crate::crawl::{
     bounded_count, compile_path_patterns, crawl_timeout, CrawlOutcome, CrawlPlan, Crawler,
@@ -348,7 +348,8 @@ impl WebSearch {
             read_only_hint = false,
             destructive_hint = false,
             open_world_hint = true
-        )
+        ),
+        meta = max_duration_meta(RESEARCH_MAX_DURATION_SECS)
     )]
     async fn web_research(
         &self,

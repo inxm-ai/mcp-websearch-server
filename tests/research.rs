@@ -15,6 +15,7 @@ use mcp_websearch_server::search::{
     EngineQuery, EngineResponse, EngineResult, SearchCache, SearchEngine, SearchError,
     CACHE_CAPACITY, CACHE_TTL,
 };
+use mcp_websearch_server::server::WebSearch;
 
 mod common;
 use common::{ScriptedHttp, ScriptedModel};
@@ -26,6 +27,15 @@ fn hit(url: &str) -> SearchHit {
         snippet: String::new(),
         favicon: String::new(),
     }
+}
+
+#[test]
+fn web_research_tells_callers_to_wait_five_minutes() {
+    let meta = WebSearch::web_research_tool_attr().meta.unwrap_or_default();
+    assert_eq!(
+        meta.get("inxm.ai/maxDurationSeconds"),
+        Some(&serde_json::json!(300))
+    );
 }
 
 #[test]
