@@ -96,8 +96,9 @@ above miss from the same egress IP? With `searxng.ddgs.enabled=true`:
   the engine for a few seconds (`Suspended`).
 
 `scripts/ddgs-qa-compare.py` compares the same general and recent-news
-queries against the baseline engines and DDGS alone, from inside the SearXNG
-pod; its docstring has the commands. Relevance is a judgment: label the
+queries against what the MCP server's `search` gets (for news: the news and
+general categories merged, as `topic=news` runs them) and DDGS alone, from
+inside the SearXNG pod; its docstring has the commands. Relevance is a judgment: label the
 unique URLs it lists and pass the labels to `report`.
 
 ## Telemetry
