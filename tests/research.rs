@@ -112,6 +112,7 @@ impl SearchEngine for FixedEngine {
                     title: format!("About {url}"),
                     content: String::new(),
                     published_date: None,
+                    engines: Vec::new(),
                 })
                 .collect(),
             unresponsive_engines: Vec::new(),

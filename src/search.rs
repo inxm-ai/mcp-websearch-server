@@ -208,6 +208,9 @@ pub struct EngineResult {
     pub content: String,
     #[serde(default, rename = "publishedDate")]
     pub published_date: Option<String>,
+    /// The engines that returned this result.
+    #[serde(default)]
+    pub engines: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -314,6 +317,69 @@ pub fn unresponsive_engine_names(responses: &[EngineResponse]) -> Vec<String> {
         .filter_map(|pair| pair.first().cloned())
         .filter(|name| seen.insert(name.clone()))
         .collect()
+}
+
+/// SearXNG's failure texts (lowercase) and the fixed word a trace records
+/// for each; first match wins. `Suspended: <reason>` matches its reason.
+const FAILURE_KINDS: [(&str, &str); 10] = [
+    ("captcha", "captcha"),
+    ("too many requests", "rate_limited"),
+    ("access denied", "access_denied"),
+    ("timeout", "timeout"),
+    ("parsing error", "parsing_error"),
+    ("server api error", "api_error"),
+    ("unexpected crash", "crash"),
+    ("proxy error", "proxy_error"),
+    ("network error", "network_error"),
+    ("http", "http_error"),
+];
+/// Recorded for a failure text outside [`FAILURE_KINDS`].
+const OTHER_FAILURE: &str = "other";
+
+/// The fixed word for an engine's failure text, so a trace never carries
+/// the engine's own wording.
+pub fn failure_kind(reason: &str) -> &'static str {
+    let reason = reason.to_lowercase();
+    FAILURE_KINDS
+        .iter()
+        .find(|(text, _)| reason.contains(text))
+        .map_or(OTHER_FAILURE, |(_, kind)| *kind)
+}
+
+/// `engine=kind` for each engine that failed a query, comma-separated, for
+/// a span: `brave=rate_limited,duckduckgo=captcha`.
+pub fn failed_engines(response: &EngineResponse) -> String {
+    response
+        .unresponsive_engines
+        .iter()
+        .filter_map(|pair| {
+            let engine = pair.first()?;
+            let reason = pair.get(1).map(String::as_str).unwrap_or_default();
+            Some(format!("{engine}={}", failure_kind(reason)))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// `engine=count` for each engine that returned results, comma-separated in
+/// first-seen order, for a span: `bing=8,yahoo=5`. A result several engines
+/// returned counts for each of them.
+pub fn answering_engines(results: &[EngineResult]) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    let engines = results
+        .iter()
+        .flat_map(|result| result.engines.iter().map(String::as_str));
+    for engine in engines {
+        match counts.iter_mut().find(|(name, _)| *name == engine) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((engine, 1)),
+        }
+    }
+    counts
+        .iter()
+        .map(|(engine, count)| format!("{engine}={count}"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// What a search cache entry is looked up by.
@@ -447,6 +513,8 @@ pub async fn run_search(
                 search.result_count = field::Empty,
                 search.result_hosts = field::Empty,
                 search.unresponsive_engines = field::Empty,
+                search.engines.answered = field::Empty,
+                search.engines.failed = field::Empty,
             )
         })
         .collect();
@@ -473,6 +541,11 @@ pub async fn run_search(
                     "search.unresponsive_engines",
                     unresponsive_engine_names(std::slice::from_ref(&response)).join(","),
                 );
+                span.record(
+                    "search.engines.answered",
+                    answering_engines(&response.results),
+                );
+                span.record("search.engines.failed", failed_engines(&response));
                 results_by_pass[*pass].extend(response.results.iter().cloned());
                 responses.push(response);
             }
