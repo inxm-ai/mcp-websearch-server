@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use mcp_websearch_server::contract::{SearchRequest, TimeRange, Topic, DEFAULT_NEWS_DAYS};
 use mcp_websearch_server::search::{
-    effective_time_range, engine_queries, interleave, languages, merge_results, result_hosts,
-    run_search, snippet, Category, EngineQuery, EngineResponse, EngineResult, InvalidLanguages,
-    SearchCache, SearchEngine, SearchError, CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
+    answering_engines, effective_time_range, engine_queries, failed_engines, failure_kind,
+    interleave, languages, merge_results, result_hosts, run_search, snippet, Category, EngineQuery,
+    EngineResponse, EngineResult, InvalidLanguages, SearchCache, SearchEngine, SearchError,
+    CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
 };
 
 fn request(query: &str, topic: Topic, time_range: Option<TimeRange>) -> SearchRequest {
@@ -30,6 +31,7 @@ fn hit(url: &str, published: Option<&str>) -> EngineResult {
         title: format!("title of {url}"),
         content: format!("text of {url}"),
         published_date: published.map(str::to_string),
+        engines: Vec::new(),
     }
 }
 
@@ -588,4 +590,43 @@ fn result_hosts_names_each_hit_by_host_in_order() {
         "www.zhihu.com,inxm.ai,?,de.uefa.com"
     );
     assert_eq!(result_hosts([]), "");
+}
+
+#[test]
+fn a_failure_text_becomes_a_fixed_word() {
+    assert_eq!(failure_kind("CAPTCHA"), "captcha");
+    assert_eq!(failure_kind("Suspended: too many requests"), "rate_limited");
+    assert_eq!(failure_kind("HTTP connection error"), "http_error");
+    assert_eq!(failure_kind("Zeitüberschreitung"), "other");
+}
+
+#[test]
+fn failed_engines_pairs_each_engine_with_its_failure_kind() {
+    let response = EngineResponse {
+        results: Vec::new(),
+        unresponsive_engines: vec![
+            vec!["brave".into(), "too many requests".into()],
+            vec!["duckduckgo".into(), "CAPTCHA".into()],
+            vec!["mojeek".into()],
+        ],
+    };
+    assert_eq!(
+        failed_engines(&response),
+        "brave=rate_limited,duckduckgo=captcha,mojeek=other"
+    );
+    assert_eq!(failed_engines(&EngineResponse::default()), "");
+}
+
+#[test]
+fn answering_engines_counts_searxngs_results_per_engine_in_first_seen_order() {
+    let response: EngineResponse = serde_json::from_str(
+        r#"{"results": [
+            {"url": "https://a.example/", "engines": ["bing", "yahoo"]},
+            {"url": "https://b.example/", "engines": ["yahoo"]},
+            {"url": "https://c.example/"}
+        ]}"#,
+    )
+    .unwrap_or_else(|error| panic!("SearXNG's JSON: {error}"));
+    assert_eq!(answering_engines(&response.results), "bing=1,yahoo=2");
+    assert_eq!(answering_engines(&[]), "");
 }
