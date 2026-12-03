@@ -69,7 +69,7 @@ that fails (refused arguments included) sets `otel.status_code=ERROR` and
 | Span | Attributes |
 |---|---|
 | `tool.search` | `search.languages` (empty: the chart default), `search.cache_hit`, `search.result_count`, `search.result_hosts` (hosts of the hits, in order), `search.unresponsive_engines` |
-| `search.engine_query` (child of `tool.search` and of `web_research`'s searches; one per SearXNG query) | `search.category`, `search.language`, `search.result_count`, `search.result_hosts`, `search.unresponsive_engines`, `search.engines.answered` (results per engine: `bing=8,yahoo=5`), `search.engines.failed` (a fixed word per failed engine: `brave=rate_limited,duckduckgo=captcha`); on failure `error.type` (`unreachable`, `http_status`, `decode`) |
+| `search.engine_query` (child of `tool.search` and of `web_research`'s searches; one per SearXNG query) | `search.category`, `search.language`, `search.result_count`, `search.result_hosts`, `search.unresponsive_engines`, `search.engines.answered` (how many engines returned results), `search.engines.failed` (failures per fixed word: `rate_limited=2,timeout=1`), `search.engines.answered_by_engine` (`bing=8,yahoo=5`), `search.engines.failed_by_engine` (`brave=rate_limited`); engine names are operator-chosen text, so the four name-carrying and result-host attributes stay on the install; on failure `error.type` (`unreachable`, `http_status`, `decode`) |
 | `tool.extract` | `extract.url_count`, `extract.stage.http` / `.render` / `.failed`: which stage answered each URL |
 | `extract.page` (one per URL, also inside crawls and `web_research`) | `url.full`, `extract.stage` (`http`, `render`, `failed`), `extract.error`, `extract.render_error` |
 | `tool.download_file` | `url.full` |

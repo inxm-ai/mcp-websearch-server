@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use mcp_websearch_server::contract::{SearchRequest, TimeRange, Topic, DEFAULT_NEWS_DAYS};
 use mcp_websearch_server::search::{
-    answering_engines, effective_time_range, engine_queries, failed_engines, failure_kind,
-    interleave, languages, merge_results, result_hosts, run_search, snippet, Category, EngineQuery,
-    EngineResponse, EngineResult, InvalidLanguages, SearchCache, SearchEngine, SearchError,
-    CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
+    answered_engine_count, answering_engines, effective_time_range, engine_queries, failed_engines,
+    failure_counts, failure_kind, interleave, languages, merge_results, result_hosts, run_search,
+    snippet, Category, EngineQuery, EngineResponse, EngineResult, InvalidLanguages, SearchCache,
+    SearchEngine, SearchError, CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
 };
 
 fn request(query: &str, topic: Topic, time_range: Option<TimeRange>) -> SearchRequest {
@@ -629,4 +629,31 @@ fn answering_engines_counts_searxngs_results_per_engine_in_first_seen_order() {
     .unwrap_or_else(|error| panic!("SearXNG's JSON: {error}"));
     assert_eq!(answering_engines(&response.results), "bing=1,yahoo=2");
     assert_eq!(answering_engines(&[]), "");
+}
+
+#[test]
+fn failure_counts_name_no_engine_and_count_per_fixed_word() {
+    let response = EngineResponse {
+        results: Vec::new(),
+        unresponsive_engines: vec![
+            vec!["person@example.invalid".into(), "too many requests".into()],
+            vec!["brave".into(), "too many requests".into()],
+            vec!["duckduckgo".into(), "timeout".into()],
+        ],
+    };
+    assert_eq!(failure_counts(&response), "rate_limited=2,timeout=1");
+    assert_eq!(failure_counts(&EngineResponse::default()), "");
+}
+
+#[test]
+fn answered_engine_count_counts_each_engine_once() {
+    let response: EngineResponse = serde_json::from_str(
+        r#"{"results": [
+            {"url": "https://a.example/", "engines": ["bing", "yahoo"]},
+            {"url": "https://b.example/", "engines": ["yahoo"]}
+        ]}"#,
+    )
+    .unwrap_or_else(|error| panic!("SearXNG's JSON: {error}"));
+    assert_eq!(answered_engine_count(&response.results), 2);
+    assert_eq!(answered_engine_count(&[]), 0);
 }

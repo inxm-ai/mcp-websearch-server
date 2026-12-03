@@ -346,8 +346,44 @@ pub fn failure_kind(reason: &str) -> &'static str {
         .map_or(OTHER_FAILURE, |(_, kind)| *kind)
 }
 
+/// How many engines failed a query per failure word, comma-separated in
+/// first-seen order, for a span: `rate_limited=2,timeout=1`. Names no engine,
+/// so it may leave the install.
+pub fn failure_counts(response: &EngineResponse) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    let kinds = response
+        .unresponsive_engines
+        .iter()
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| failure_kind(pair.get(1).map(String::as_str).unwrap_or_default()));
+    for kind in kinds {
+        match counts.iter_mut().find(|(word, _)| *word == kind) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((kind, 1)),
+        }
+    }
+    counts
+        .iter()
+        .map(|(kind, count)| format!("{kind}={count}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// How many different engines returned at least one result. Names no engine,
+/// so it may leave the install.
+pub fn answered_engine_count(results: &[EngineResult]) -> usize {
+    let mut seen: Vec<&str> = Vec::new();
+    for engine in results.iter().flat_map(|result| result.engines.iter()) {
+        if !seen.contains(&engine.as_str()) {
+            seen.push(engine);
+        }
+    }
+    seen.len()
+}
+
 /// `engine=kind` for each engine that failed a query, comma-separated, for
-/// a span: `brave=rate_limited,duckduckgo=captcha`.
+/// a span: `brave=rate_limited,duckduckgo=captcha`. Engine names are the
+/// operator's free text: local only, never on the central allowlist.
 pub fn failed_engines(response: &EngineResponse) -> String {
     response
         .unresponsive_engines
@@ -363,7 +399,7 @@ pub fn failed_engines(response: &EngineResponse) -> String {
 
 /// `engine=count` for each engine that returned results, comma-separated in
 /// first-seen order, for a span: `bing=8,yahoo=5`. A result several engines
-/// returned counts for each of them.
+/// returned counts for each of them. Engine names are local only.
 pub fn answering_engines(results: &[EngineResult]) -> String {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     let engines = results
@@ -515,6 +551,8 @@ pub async fn run_search(
                 search.unresponsive_engines = field::Empty,
                 search.engines.answered = field::Empty,
                 search.engines.failed = field::Empty,
+                search.engines.answered_by_engine = field::Empty,
+                search.engines.failed_by_engine = field::Empty,
             )
         })
         .collect();
@@ -543,9 +581,14 @@ pub async fn run_search(
                 );
                 span.record(
                     "search.engines.answered",
+                    answered_engine_count(&response.results),
+                );
+                span.record("search.engines.failed", failure_counts(&response));
+                span.record(
+                    "search.engines.answered_by_engine",
                     answering_engines(&response.results),
                 );
-                span.record("search.engines.failed", failed_engines(&response));
+                span.record("search.engines.failed_by_engine", failed_engines(&response));
                 results_by_pass[*pass].extend(response.results.iter().cloned());
                 responses.push(response);
             }
