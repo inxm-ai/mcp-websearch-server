@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Level-4 image smoke: real tool calls through the running image, HTTP stage
-# only (infra/smoke.env turns rendering off; scripts/test-render-sandbox.sh
-# covers the Chromium stage under the chart's security settings).
+# only (infra/smoke.env turns rendering off; the renderer tests in
+# src/render_adapter.rs cover the Chromium stage).
 #
 #   1. `extract` reads https://www.rust-lang.org (server-rendered, behind a
 #      redirect) and, in the same call, refuses a private address before any

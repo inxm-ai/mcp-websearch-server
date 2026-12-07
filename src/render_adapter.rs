@@ -504,6 +504,11 @@ mod tests {
     /// A few hundred bytes of HTML whose script builds 10 MiB of text.
     const HUGE_DOM_PAGE: &str = "<!doctype html><html><body><main id=m></main><script>document.getElementById('m').textContent = 'x'.repeat(10 * 1024 * 1024);</script></body></html>";
     const HUGE_DOM_PATH: &str = "/huge";
+    /// What only the script of `JS_ONLY_PAGE` writes into its empty `<main>`.
+    const JS_ONLY_TEXT: &str = "Rendered only by JavaScript";
+    /// No text in the HTML: the script writes `JS_ONLY_TEXT`.
+    const JS_ONLY_PAGE: &str = "<!doctype html><html><body><main id=m></main><script>document.getElementById('m').textContent = ['Rendered', 'only', 'by', 'JavaScript'].join(' ');</script></body></html>";
+    const JS_ONLY_PATH: &str = "/js-only";
     /// Answers with a redirect to a private path.
     const REDIRECTING_PATH: &str = "/redirect";
     /// Answers with a redirect to `GATED_PATH`, which the test's gate refuses.
@@ -536,6 +541,11 @@ mod tests {
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{HUGE_DOM_PAGE}",
                         HUGE_DOM_PAGE.len()
+                    )
+                } else if path == JS_ONLY_PATH {
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{JS_ONLY_PAGE}",
+                        JS_ONLY_PAGE.len()
                     )
                 } else if path == REDIRECTING_PATH {
                     "HTTP/1.1 302 Found\r\nlocation: /private-redirect\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
@@ -629,6 +639,34 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         assert_eq!(requested, vec![GATED_REDIRECT_PATH.to_string()]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Chrome or Chromium"]
+    async fn text_that_only_javascript_writes_comes_back_rendered() {
+        assert!(
+            !JS_ONLY_PAGE.contains(JS_ONLY_TEXT),
+            "the fixture's HTML must not already hold the text"
+        );
+        let (url, _) = fixture_server().await;
+        let renderer = StygianRenderer {
+            reach: Reach::LoopbackFixture,
+            ..StygianRenderer::new(1, Duration::from_secs(20))
+        };
+        let page = url
+            .join(JS_ONLY_PATH)
+            .unwrap_or_else(|error| panic!("page URL: {error}"));
+
+        let rendered = renderer
+            .render(&page, &AnyHop)
+            .await
+            .unwrap_or_else(|error| panic!("render failed: {error}"));
+
+        assert!(
+            rendered.html.contains(&format!(">{JS_ONLY_TEXT}</main>")),
+            "the script's text is not in the rendered <main>: {}",
+            rendered.html
+        );
     }
 
     #[tokio::test]
