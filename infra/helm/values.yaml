@@ -44,6 +44,17 @@ env:
   # SEARXNG_URL and RENDER_* are set by the deployment from `searxng` and
   # `render` below.
 
+# Environment variables read from Secrets in the release's namespace. An
+# `optional` one whose Secret is missing is left unset and the pod still
+# starts. TAVILY_API_KEY reuses mcp-tavily-server's Secret: where it exists,
+# `search` falls back to Tavily for a query SearXNG fails or finds nothing
+# for; where it doesn't, search uses SearXNG alone.
+envSecrets:
+  TAVILY_API_KEY:
+    secretName: mcp-tavily-server-secrets
+    secretKey: TAVILY_API_KEY
+    optional: true
+
 # The metasearch backend `search` calls: upstream SearXNG, unmodified, as its
 # own Deployment reached over its cluster Service only.
 searxng:

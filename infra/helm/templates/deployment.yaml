@@ -84,6 +84,16 @@ spec:
               value: {{ .Values.render.timeoutSeconds | quote }}
             - name: SEARCH_MAX_LANGUAGES
               value: {{ .Values.searxng.maxLanguages | quote }}
+            {{- range $key, $secretRef := .Values.envSecrets }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretRef.secretName }}
+                  key: {{ $secretRef.secretKey }}
+                  {{- if $secretRef.optional }}
+                  optional: true
+                  {{- end }}
+            {{- end }}
           {{- if .Values.persistence.enabled }}
           volumeMounts:
             - name: {{ .Values.appName }}-data

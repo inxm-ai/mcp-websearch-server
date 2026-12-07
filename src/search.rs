@@ -4,7 +4,7 @@
 //! Pure apart from the [`SearchEngine`] port; `searxng_adapter` implements it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -29,6 +29,9 @@ const DAYS_PER_MONTH: u32 = 31;
 const DATE_PREFIX_SEPARATOR: &str = " — ";
 /// Length of the `YYYY-MM-DD` part of an ISO-8601 timestamp.
 const ISO_DATE_LEN: usize = 10;
+/// `search.backend` values: SearXNG, or the fallback (Tavily).
+const PRIMARY_BACKEND: &str = "searxng";
+const FALLBACK_BACKEND: &str = "tavily";
 
 /// A SearXNG result category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +253,57 @@ pub trait SearchEngine: Send + Sync {
         query: &str,
         engine_query: EngineQuery,
     ) -> Result<EngineResponse, SearchError>;
+}
+
+/// Why [`FallbackEngine`] asked its fallback: the primary's error kind, or
+/// this when the primary answered with no results.
+pub const NO_RESULTS: &str = "no_results";
+
+/// Asks `primary` first and `fallback` when the primary fails or finds
+/// nothing. When the fallback fails too, the primary's answer stands. The
+/// current span records which backend answered (`search.backend`) and why
+/// the fallback was asked (`search.fallback_reason`).
+pub struct FallbackEngine {
+    pub primary: Arc<dyn SearchEngine>,
+    pub fallback: Arc<dyn SearchEngine>,
+}
+
+/// Why `answer` needs the fallback; `None` when it stands.
+pub fn fallback_reason(answer: &Result<EngineResponse, SearchError>) -> Option<&'static str> {
+    match answer {
+        Ok(response) if response.results.is_empty() => Some(NO_RESULTS),
+        Ok(_) => None,
+        Err(error) => Some(error.kind()),
+    }
+}
+
+#[async_trait]
+impl SearchEngine for FallbackEngine {
+    async fn query(
+        &self,
+        query: &str,
+        engine_query: EngineQuery,
+    ) -> Result<EngineResponse, SearchError> {
+        let span = tracing::Span::current();
+        let primary = self.primary.query(query, engine_query.clone()).await;
+        let Some(reason) = fallback_reason(&primary) else {
+            span.record("search.backend", PRIMARY_BACKEND);
+            return primary;
+        };
+        span.record("search.fallback_reason", reason);
+        match self.fallback.query(query, engine_query).await {
+            Ok(response) => {
+                span.record("search.backend", FALLBACK_BACKEND);
+                Ok(response)
+            }
+            Err(error) => {
+                span.record("search.backend", PRIMARY_BACKEND);
+                span.record("search.fallback_error", error.kind());
+                tracing::warn!(error = %error, "the fallback search backend failed too");
+                primary
+            }
+        }
+    }
 }
 
 /// The date part of an ISO-8601 timestamp, when it looks like one.
@@ -523,6 +577,9 @@ pub async fn run_search(
                 search.unresponsive_engines = field::Empty,
                 search.engines.answered = field::Empty,
                 search.engines.failed = field::Empty,
+                search.backend = field::Empty,
+                search.fallback_reason = field::Empty,
+                search.fallback_error = field::Empty,
             )
         })
         .collect();

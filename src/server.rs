@@ -35,9 +35,11 @@ use crate::model::ChatModel;
 use crate::render_adapter::StygianRenderer;
 use crate::research::{Phase, ProgressSink, Researcher};
 use crate::search::{
-    languages, result_hosts, run_search, SearchCache, SearchEngine, CACHE_CAPACITY, CACHE_TTL,
+    languages, result_hosts, run_search, FallbackEngine, SearchCache, SearchEngine, CACHE_CAPACITY,
+    CACHE_TTL,
 };
 use crate::searxng_adapter::SearxngClient;
+use crate::tavily_adapter::TavilyClient;
 use crate::tool_failure::{FailureKind, ToolFailure};
 
 /// A tool's `languages` argument as SearXNG spells them; a malformed one,
@@ -133,8 +135,14 @@ impl WebSearch {
             None => Arc::new(UnconfiguredModel),
         };
         let page_reader = Arc::new(PageReader::new(http.clone(), renderer));
-        let search_engine: Arc<dyn SearchEngine> =
-            Arc::new(SearxngClient::new(&config.searxng_url)?);
+        let searxng: Arc<dyn SearchEngine> = Arc::new(SearxngClient::new(&config.searxng_url)?);
+        let search_engine: Arc<dyn SearchEngine> = match &config.tavily_api_key {
+            Some(api_key) => Arc::new(FallbackEngine {
+                primary: searxng,
+                fallback: Arc::new(TavilyClient::new(api_key.clone())?),
+            }),
+            None => searxng,
+        };
         let search_cache = Arc::new(SearchCache::new(CACHE_TTL, CACHE_CAPACITY));
         Ok(Self {
             crawler: Arc::new(Crawler {

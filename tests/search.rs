@@ -1,16 +1,16 @@
 //! Behavior tests for `search`: topic mapping, result merging, snippets and
 //! the cache, with SearXNG replaced by a scripted engine.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use mcp_websearch_server::contract::{SearchRequest, TimeRange, Topic, DEFAULT_NEWS_DAYS};
 use mcp_websearch_server::search::{
     answering_engines, effective_time_range, engine_queries, failed_engines, failure_kind,
-    interleave, languages, merge_results, result_hosts, run_search, snippet, Category, EngineQuery,
-    EngineResponse, EngineResult, InvalidLanguages, SearchCache, SearchEngine, SearchError,
-    CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
+    fallback_reason, interleave, languages, merge_results, result_hosts, run_search, snippet,
+    Category, EngineQuery, EngineResponse, EngineResult, FallbackEngine, InvalidLanguages,
+    SearchCache, SearchEngine, SearchError, CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS, NO_RESULTS,
 };
 
 fn request(query: &str, topic: Topic, time_range: Option<TimeRange>) -> SearchRequest {
@@ -649,4 +649,110 @@ fn answering_engines_counts_searxngs_results_per_engine_in_first_seen_order() {
     .unwrap_or_else(|error| panic!("SearXNG's JSON: {error}"));
     assert_eq!(answering_engines(&response.results), "bing=1,yahoo=2");
     assert_eq!(answering_engines(&[]), "");
+}
+
+fn scripted(
+    news: Result<Vec<EngineResult>, u16>,
+    general: Result<Vec<EngineResult>, u16>,
+) -> Arc<ScriptedEngine> {
+    Arc::new(ScriptedEngine {
+        news,
+        general,
+        calls: Mutex::new(Vec::new()),
+    })
+}
+
+fn tavily_hits() -> Vec<EngineResult> {
+    vec![hit("https://tavily.example/1", None)]
+}
+
+async fn search_urls(engine: &FallbackEngine, topic: Topic) -> Result<Vec<String>, SearchError> {
+    let cache = SearchCache::new(CACHE_TTL, CACHE_CAPACITY);
+    run_search(engine, &cache, &request("q", topic, None), Instant::now())
+        .await
+        .map(|outcome| {
+            outcome
+                .response
+                .results
+                .into_iter()
+                .map(|hit| hit.url)
+                .collect()
+        })
+}
+
+#[test]
+fn the_fallback_is_asked_for_a_failure_or_no_results_only() {
+    let empty = Ok(EngineResponse::default());
+    let found = Ok(EngineResponse {
+        results: tavily_hits(),
+        unresponsive_engines: Vec::new(),
+    });
+    assert_eq!(fallback_reason(&empty), Some(NO_RESULTS));
+    assert_eq!(fallback_reason(&found), None);
+    assert_eq!(
+        fallback_reason(&Err(SearchError::Unreachable("refused".into()))),
+        Some("unreachable")
+    );
+    assert_eq!(
+        fallback_reason(&Err(SearchError::Status(502))),
+        Some("http_status")
+    );
+}
+
+#[tokio::test]
+async fn a_failing_or_empty_searxng_query_is_answered_by_the_fallback() {
+    let primary = scripted(Err(502), Ok(Vec::new()));
+    let fallback = scripted(Ok(tavily_hits()), Ok(tavily_hits()));
+    let engine = FallbackEngine {
+        primary: primary.clone(),
+        fallback: fallback.clone(),
+    };
+
+    let urls = search_urls(&engine, Topic::News)
+        .await
+        .unwrap_or_else(|error| panic!("search failed: {error}"));
+
+    assert_eq!(urls, vec!["https://tavily.example/1".to_string()]);
+    assert_eq!(primary.call_count(), 2);
+    assert_eq!(fallback.call_count(), 2, "news and general both fell back");
+}
+
+#[tokio::test]
+async fn searxng_results_never_reach_the_fallback() {
+    let primary = scripted(Ok(Vec::new()), Ok(vec![hit("https://web.example/1", None)]));
+    let fallback = scripted(Ok(tavily_hits()), Ok(tavily_hits()));
+    let engine = FallbackEngine {
+        primary,
+        fallback: fallback.clone(),
+    };
+
+    let urls = search_urls(&engine, Topic::General)
+        .await
+        .unwrap_or_else(|error| panic!("search failed: {error}"));
+
+    assert_eq!(urls, vec!["https://web.example/1".to_string()]);
+    assert_eq!(fallback.call_count(), 0);
+}
+
+#[tokio::test]
+async fn when_the_fallback_fails_too_searxngs_answer_stands() {
+    let failing = FallbackEngine {
+        primary: scripted(Err(503), Err(503)),
+        fallback: scripted(Err(401), Err(401)),
+    };
+    assert!(matches!(
+        search_urls(&failing, Topic::General).await,
+        Err(SearchError::Status(503))
+    ));
+
+    let empty = FallbackEngine {
+        primary: scripted(Ok(Vec::new()), Ok(Vec::new())),
+        fallback: scripted(Err(429), Err(429)),
+    };
+    assert_eq!(
+        search_urls(&empty, Topic::General)
+            .await
+            .unwrap_or_else(|error| panic!("search failed: {error}")),
+        Vec::<String>::new()
+    );
 }

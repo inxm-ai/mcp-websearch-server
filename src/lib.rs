@@ -21,5 +21,6 @@ pub mod research;
 pub mod search;
 pub mod searxng_adapter;
 pub mod server;
+pub mod tavily_adapter;
 pub mod telemetry_adapter;
 pub mod tool_failure;

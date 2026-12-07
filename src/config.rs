@@ -19,6 +19,26 @@ const DEFAULT_RENDER_TIMEOUT_SECS: u64 = 20;
 /// queries.
 const DEFAULT_SEARCH_MAX_LANGUAGES: usize = 4;
 
+/// Tavily's API key; its `Debug` never shows the value.
+#[derive(Clone)]
+pub struct TavilyApiKey(String);
+
+impl TavilyApiKey {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for TavilyApiKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TavilyApiKey(<redacted>)")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub searxng_url: Url,
@@ -36,6 +56,9 @@ pub struct Config {
     pub otlp_endpoint: Option<String>,
     /// Most languages one `search` or `web_research` call may name.
     pub search_max_languages: usize,
+    /// Tavily's API key; when set, `search` falls back to Tavily for a
+    /// query SearXNG fails or finds nothing for.
+    pub tavily_api_key: Option<TavilyApiKey>,
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -83,6 +106,11 @@ impl Config {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
             search_max_languages: parsed_env("SEARCH_MAX_LANGUAGES", DEFAULT_SEARCH_MAX_LANGUAGES)?,
+            tavily_api_key: std::env::var("TAVILY_API_KEY")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(TavilyApiKey::new),
         })
     }
 }

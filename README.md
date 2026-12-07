@@ -47,6 +47,11 @@ credentials or cookies are carried between pages.
   `languages` is searched as `en-GB` too: SearXNG reads `en` as `en-US` and
   sends Bing no country for it, so Bing picks one from the server's IP. `SEARCH_MAX_LANGUAGES`
   comes from `searxng.maxLanguages` (default 4).
+- **Tavily** (`TAVILY_API_KEY`, optional): when set, a SearXNG query that
+  fails or returns no results is sent to Tavily's search API instead, in the
+  same topic and time range (Tavily takes no language). The chart reads the
+  key from mcp-tavily-server's Secret (`envSecrets`, `optional`); without it,
+  search uses SearXNG alone.
 - **Chromium** ships in the image and renders with its own sandbox on: the
   server runs as a non-root user (UID 10001), and with `render.enabled` the
   chart lets the pod create the user namespaces that sandbox needs (seccomp
@@ -71,7 +76,7 @@ that fails (refused arguments included) sets `otel.status_code=ERROR` and
 | Span | Attributes |
 |---|---|
 | `tool.search` | `search.languages` (empty: the chart default), `search.cache_hit`, `search.result_count`, `search.result_hosts` (hosts of the hits, in order), `search.unresponsive_engines` |
-| `search.engine_query` (child of `tool.search` and of `web_research`'s searches; one per SearXNG query) | `search.category`, `search.language`, `search.result_count`, `search.result_hosts`, `search.unresponsive_engines`, `search.engines.answered` (results per engine: `bing=8,yahoo=5`), `search.engines.failed` (a fixed word per failed engine: `brave=rate_limited,duckduckgo=captcha`); on failure `error.type` (`unreachable`, `http_status`, `decode`) |
+| `search.engine_query` (child of `tool.search` and of `web_research`'s searches; one per SearXNG query) | `search.category`, `search.language`, `search.result_count`, `search.result_hosts`, `search.unresponsive_engines`, `search.engines.answered` (results per engine: `bing=8,yahoo=5`), `search.engines.failed` (a fixed word per failed engine: `brave=rate_limited,duckduckgo=captcha`); with Tavily configured, `search.backend` (`searxng` or `tavily`: which answered), `search.fallback_reason` (`no_results` or SearXNG's `error.type`) and `search.fallback_error` (Tavily's, when it failed too); on failure `error.type` (`unreachable`, `http_status`, `decode`) |
 | `tool.extract` | `extract.url_count`, `extract.stage.http` / `.render` / `.failed`: which stage answered each URL |
 | `extract.page` (one per URL, also inside crawls and `web_research`) | `url.full`, `extract.stage` (`http`, `render`, `failed`), `extract.error`, `extract.render_error` |
 | `tool.download_file` | `url.full` |
