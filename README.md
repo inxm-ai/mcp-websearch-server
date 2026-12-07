@@ -42,8 +42,10 @@ credentials or cookies are carried between pages.
   upstream image, deployed by this chart (`searxng.enabled`) with a
   `settings.yml` that enables the JSON API and Brave, DuckDuckGo, Bing, Bing
   News, Google News and Yahoo, and runs every search without `languages` in
-  `searxng.defaultLanguage` (default `en`): with SearXNG's own default, Bing
-  gets no market and can answer in another language. `SEARCH_MAX_LANGUAGES`
+  `searxng.defaultLanguage` (default `en-GB`): with SearXNG's own default, Bing
+  gets no market and can answer in another language. A bare `en` in
+  `languages` is searched as `en-GB` too: SearXNG reads `en` as `en-US` and
+  sends Bing no country for it, so Bing picks one from the server's IP. `SEARCH_MAX_LANGUAGES`
   comes from `searxng.maxLanguages` (default 4).
 - **Chromium** ships in the image and renders with its own sandbox on: the
   server runs as a non-root user (UID 10001), and with `render.enabled` the

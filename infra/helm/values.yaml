@@ -59,9 +59,10 @@ searxng:
   # are tavily's). SearXNG's own default, auto, follows the client's
   # Accept-Language, and the MCP server sends none, so it fell back to all:
   # Bing then gets no market at all and picks one itself, which from a
-  # datacenter IP was Chinese for queries such as "inxm". en gives every
-  # engine a market (Bing en-us, DuckDuckGo us-en, Brave us).
-  defaultLanguage: en
+  # datacenter IP was Chinese for queries such as "inxm". en-GB gives every
+  # engine a market with a country: bare en is en-us, and SearXNG sends Bing
+  # no country for us, so Bing took Sweden from the cluster's IP.
+  defaultLanguage: en-GB
   # Most languages one search or web_research call may name; each is another
   # round of engine queries (two with topic news).
   maxLanguages: 4

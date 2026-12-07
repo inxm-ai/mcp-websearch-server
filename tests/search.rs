@@ -225,7 +225,10 @@ fn languages_take_codes_with_an_optional_region_normalised_once_each() {
         (Some(&["", "  "]), &[]),
         (Some(&["de"]), &["de"]),
         (Some(&[" DE ", "de_de", "EN-gb"]), &["de", "de-DE", "en-GB"]),
-        (Some(&["de", "fr", "en", "es"]), &["de", "fr", "en", "es"]),
+        (
+            Some(&["de", "fr", "en", "es"]),
+            &["de", "fr", "en-GB", "es"],
+        ),
         (Some(&["de", "DE", "fr", "de"]), &["de", "fr"]),
     ];
     for (raw, expected) in cases {
@@ -270,8 +273,25 @@ fn languages_are_capped_after_duplicates_collapse() {
     );
     assert_eq!(
         languages(Some(&owned(&["de", "fr", "en", "es", "de"])), 4),
-        Ok(owned(&["de", "fr", "en", "es"]))
+        Ok(owned(&["de", "fr", "en-GB", "es"]))
     );
+}
+
+#[test]
+fn bare_english_gets_a_country_so_bing_does_not_guess_one_from_the_ip() {
+    let cases: [(&[&str], &[&str]); 4] = [
+        (&["en"], &["en-GB"]),
+        (&[" EN "], &["en-GB"]),
+        (&["en", "en-GB"], &["en-GB"]),
+        (&["en-US", "en-ie", "en"], &["en-US", "en-IE", "en-GB"]),
+    ];
+    for (raw, expected) in cases {
+        assert_eq!(
+            languages(Some(&owned(raw)), 4),
+            Ok(owned(expected)),
+            "languages({raw:?})"
+        );
+    }
 }
 
 #[test]
