@@ -1,10 +1,16 @@
 //! Tavily's request and answer mapping; nothing here calls Tavily.
 
+use std::time::Instant;
+
+use async_trait::async_trait;
 use mcp_websearch_server::config::TavilyApiKey;
-use mcp_websearch_server::contract::TimeRange;
-use mcp_websearch_server::search::{Category, EngineQuery, MAX_RESULTS};
+use mcp_websearch_server::contract::{SearchRequest, TimeRange, Topic, DEFAULT_NEWS_DAYS};
+use mcp_websearch_server::search::{
+    run_search, Category, EngineQuery, EngineResponse, SearchCache, SearchEngine, SearchError,
+    CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
+};
 use mcp_websearch_server::tavily_adapter::{
-    engine_response, request_body, TavilyResponse, TavilyResult, ENGINE_NAME,
+    engine_response, published_day, request_body, TavilyResponse, TavilyResult, ENGINE_NAME,
 };
 
 #[test]
@@ -64,4 +70,75 @@ fn tavily_results_keep_their_date_and_name_tavily_as_the_engine() {
 fn the_api_key_never_shows_in_debug_output() {
     let key = TavilyApiKey::new("tvly-not-a-real-key".to_string());
     assert!(!format!("{key:?}").contains("tvly"));
+}
+
+#[test]
+fn tavily_dates_become_the_day_snippets_show() {
+    assert_eq!(
+        published_day("Tue, 11 Mar 2025 17:00:00 GMT").as_deref(),
+        Some("2025-03-11")
+    );
+    assert_eq!(
+        published_day("2025-03-11T17:00:00Z").as_deref(),
+        Some("2025-03-11")
+    );
+    assert_eq!(published_day("last Tuesday"), None);
+}
+
+/// SearXNG, down.
+struct DownEngine;
+
+#[async_trait]
+impl SearchEngine for DownEngine {
+    async fn query(&self, _: &str, _: EngineQuery) -> Result<EngineResponse, SearchError> {
+        Err(SearchError::Status(503))
+    }
+}
+
+/// Tavily, answering news with its own date format.
+struct DatedTavily;
+
+#[async_trait]
+impl SearchEngine for DatedTavily {
+    async fn query(&self, _: &str, query: EngineQuery) -> Result<EngineResponse, SearchError> {
+        let dated = query.category == Category::News;
+        Ok(engine_response(TavilyResponse {
+            results: vec![TavilyResult {
+                url: format!("https://news.example/{}", query.category.as_searxng()),
+                title: "KUKA".to_string(),
+                content: "KUKA wins an order".to_string(),
+                published_date: dated.then(|| "Tue, 11 Mar 2025 17:00:00 GMT".to_string()),
+            }],
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_fallen_back_news_hit_shows_its_date() {
+    let cache = SearchCache::new(CACHE_TTL, CACHE_CAPACITY);
+    let search = SearchRequest {
+        query: "KUKA".to_string(),
+        topic: Topic::News,
+        time_range: None,
+        days: DEFAULT_NEWS_DAYS,
+        start_date: None,
+        end_date: None,
+        languages: None,
+    };
+    let outcome = run_search(
+        &DownEngine,
+        Some(&DatedTavily),
+        &cache,
+        &search,
+        Instant::now(),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("search failed: {error}"));
+    assert!(
+        outcome.response.results[0]
+            .snippet
+            .starts_with("2025-03-11 — "),
+        "{:?}",
+        outcome.response.results[0]
+    );
 }

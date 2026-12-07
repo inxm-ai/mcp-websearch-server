@@ -18,6 +18,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const ENGINE_NAME: &str = "tavily";
 /// Tavily's cheapest depth: one credit per query.
 const SEARCH_DEPTH: &str = "basic";
+/// Length of `YYYY-MM-DD`.
+const ISO_DATE_LEN: usize = 10;
 
 /// Tavily's `/search` request body. It takes no language: a query in
 /// another language is sent as it is.
@@ -76,6 +78,19 @@ pub fn request_body<'a>(query: &'a str, engine_query: &EngineQuery) -> TavilyReq
     }
 }
 
+/// A Tavily date as `YYYY-MM-DD`, the form snippets show. Tavily sends
+/// RFC 2822 (`Tue, 11 Mar 2025 17:00:00 GMT`); the day is the one in the
+/// offset it names. An unreadable date is dropped.
+pub fn published_day(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if let Ok(day) = chrono::NaiveDate::parse_from_str(raw.get(..ISO_DATE_LEN)?, "%Y-%m-%d") {
+        return Some(day.format("%Y-%m-%d").to_string());
+    }
+    chrono::DateTime::parse_from_rfc2822(raw)
+        .ok()
+        .map(|published| published.format("%Y-%m-%d").to_string())
+}
+
 /// Tavily's answer in the shape SearXNG's is merged in.
 pub fn engine_response(response: TavilyResponse) -> EngineResponse {
     EngineResponse {
@@ -86,7 +101,7 @@ pub fn engine_response(response: TavilyResponse) -> EngineResponse {
                 url: result.url,
                 title: result.title,
                 content: result.content,
-                published_date: result.published_date,
+                published_date: result.published_date.as_deref().and_then(published_day),
                 engines: vec![ENGINE_NAME.to_string()],
             })
             .collect(),
