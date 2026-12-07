@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use mcp_websearch_server::contract::{SearchRequest, TimeRange, Topic, DEFAULT_NEWS_DAYS};
+use mcp_websearch_server::search::SearchOutcome;
 use mcp_websearch_server::search::{
     answering_engines, effective_time_range, engine_queries, failed_engines, failure_kind,
-    interleave, languages, merge_results, result_hosts, run_search, snippet, Category, EngineQuery,
-    EngineResponse, EngineResult, InvalidLanguages, SearchCache, SearchEngine, SearchError,
-    CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS,
+    fallback_reason, interleave, languages, merge_results, result_hosts, run_search, snippet,
+    Category, EngineQuery, EngineResponse, EngineResult, InvalidLanguages, SearchCache,
+    SearchEngine, SearchError, CACHE_CAPACITY, CACHE_TTL, MAX_RESULTS, NO_RESULTS,
 };
 
 fn request(query: &str, topic: Topic, time_range: Option<TimeRange>) -> SearchRequest {
@@ -321,7 +322,7 @@ async fn each_language_is_searched_and_the_answer_mixes_them() {
         languages: Some(owned(&["de", "fr"])),
         ..request("Bundesliga", Topic::News, None)
     };
-    run_search(&engine, &cache, &search, Instant::now())
+    run_search(&engine, None, &cache, &search, Instant::now())
         .await
         .unwrap_or_else(|error| panic!("search failed: {error}"));
     let calls: Vec<(Category, Option<String>)> = engine
@@ -350,6 +351,7 @@ async fn without_languages_one_pass_runs_in_searxngs_default() {
     let cache = SearchCache::new(CACHE_TTL, CACHE_CAPACITY);
     run_search(
         &engine,
+        None,
         &cache,
         &request("inxm", Topic::General, None),
         Instant::now(),
@@ -392,7 +394,7 @@ async fn several_languages_share_the_capped_answer() {
         languages: Some(owned(&["de", "fr", "en", "es"])),
         ..request("q", Topic::General, None)
     };
-    let outcome = run_search(&PerLanguageEngine, &cache, &search, Instant::now())
+    let outcome = run_search(&PerLanguageEngine, None, &cache, &search, Instant::now())
         .await
         .unwrap_or_else(|error| panic!("search failed: {error}"));
     let hosts: Vec<&str> = outcome
@@ -434,9 +436,9 @@ async fn a_search_in_another_language_is_not_answered_from_the_cache() {
         ..english.clone()
     };
 
-    let first = run_search(&engine, &cache, &english, now).await;
-    let second = run_search(&engine, &cache, &german, now).await;
-    let third = run_search(&engine, &cache, &german, now).await;
+    let first = run_search(&engine, None, &cache, &english, now).await;
+    let second = run_search(&engine, None, &cache, &german, now).await;
+    let third = run_search(&engine, None, &cache, &german, now).await;
 
     assert!(!first.unwrap_or_else(|error| panic!("{error}")).cache_hit);
     assert!(!second.unwrap_or_else(|error| panic!("{error}")).cache_hit);
@@ -459,8 +461,8 @@ async fn news_search_merges_both_categories_and_is_cached() {
     );
     let now = Instant::now();
 
-    let first = run_search(&engine, &cache, &search, now).await;
-    let second = run_search(&engine, &cache, &search, now + Duration::from_secs(1)).await;
+    let first = run_search(&engine, None, &cache, &search, now).await;
+    let second = run_search(&engine, None, &cache, &search, now + Duration::from_secs(1)).await;
 
     let first = first.unwrap_or_else(|error| panic!("search failed: {error}"));
     assert!(!first.cache_hit);
@@ -498,12 +500,12 @@ async fn one_failing_category_degrades_and_is_not_cached() {
     let search = request("q", Topic::News, None);
     let now = Instant::now();
 
-    let outcome = run_search(&engine, &cache, &search, now)
+    let outcome = run_search(&engine, None, &cache, &search, now)
         .await
         .unwrap_or_else(|error| panic!("search failed: {error}"));
     assert_eq!(outcome.response.results.len(), 1);
 
-    run_search(&engine, &cache, &search, now)
+    run_search(&engine, None, &cache, &search, now)
         .await
         .unwrap_or_else(|error| panic!("search failed: {error}"));
     assert_eq!(engine.call_count(), 4, "a partial answer is not reused");
@@ -519,6 +521,7 @@ async fn search_fails_when_every_category_fails() {
     let cache = SearchCache::new(CACHE_TTL, CACHE_CAPACITY);
     let outcome = run_search(
         &engine,
+        None,
         &cache,
         &request("q", Topic::News, None),
         Instant::now(),
@@ -649,4 +652,149 @@ fn answering_engines_counts_searxngs_results_per_engine_in_first_seen_order() {
     .unwrap_or_else(|error| panic!("SearXNG's JSON: {error}"));
     assert_eq!(answering_engines(&response.results), "bing=1,yahoo=2");
     assert_eq!(answering_engines(&[]), "");
+}
+
+fn scripted(
+    news: Result<Vec<EngineResult>, u16>,
+    general: Result<Vec<EngineResult>, u16>,
+) -> ScriptedEngine {
+    ScriptedEngine {
+        news,
+        general,
+        calls: Mutex::new(Vec::new()),
+    }
+}
+
+fn tavily_hits() -> Vec<EngineResult> {
+    vec![hit("https://tavily.example/1", None)]
+}
+
+fn news_in(languages: &[&str]) -> SearchRequest {
+    SearchRequest {
+        languages: Some(owned(languages)),
+        ..request("q", Topic::News, None)
+    }
+}
+
+async fn search_with_fallback(
+    primary: &ScriptedEngine,
+    fallback: &dyn SearchEngine,
+    search: &SearchRequest,
+) -> Result<SearchOutcome, SearchError> {
+    let cache = SearchCache::new(CACHE_TTL, CACHE_CAPACITY);
+    run_search(primary, Some(fallback), &cache, search, Instant::now()).await
+}
+
+fn urls(outcome: &SearchOutcome) -> Vec<&str> {
+    outcome
+        .response
+        .results
+        .iter()
+        .map(|hit| hit.url.as_str())
+        .collect()
+}
+
+#[test]
+fn the_fallback_is_asked_for_a_failure_or_no_results_only() {
+    let empty = Ok(EngineResponse::default());
+    let found = Ok(EngineResponse {
+        results: tavily_hits(),
+        unresponsive_engines: Vec::new(),
+    });
+    assert_eq!(fallback_reason(&empty), Some(NO_RESULTS));
+    assert_eq!(fallback_reason(&found), None);
+    assert_eq!(
+        fallback_reason(&Err(SearchError::Unreachable("refused".into()))),
+        Some("unreachable")
+    );
+    assert_eq!(
+        fallback_reason(&Err(SearchError::Status(502))),
+        Some("http_status")
+    );
+}
+
+#[tokio::test]
+async fn an_outage_in_four_languages_costs_one_fallback_call_per_category() {
+    let primary = scripted(Err(503), Err(503));
+    let fallback = scripted(Ok(tavily_hits()), Ok(tavily_hits()));
+
+    let outcome = search_with_fallback(&primary, &fallback, &news_in(&["de", "en", "fr", "it"]))
+        .await
+        .unwrap_or_else(|error| panic!("search failed: {error}"));
+
+    assert_eq!(urls(&outcome), vec!["https://tavily.example/1"]);
+    assert_eq!(primary.call_count(), 8);
+    let categories: Vec<Category> = fallback.calls().iter().map(|call| call.category).collect();
+    assert_eq!(categories, vec![Category::News, Category::General]);
+    assert!(fallback.calls().iter().all(|call| call.language.is_none()));
+}
+
+#[tokio::test]
+async fn searxng_results_never_reach_the_fallback() {
+    let primary = scripted(Ok(Vec::new()), Ok(vec![hit("https://web.example/1", None)]));
+    let fallback = scripted(Ok(tavily_hits()), Ok(tavily_hits()));
+
+    let outcome = search_with_fallback(&primary, &fallback, &request("q", Topic::General, None))
+        .await
+        .unwrap_or_else(|error| panic!("search failed: {error}"));
+
+    assert_eq!(urls(&outcome), vec!["https://web.example/1"]);
+    assert_eq!(fallback.call_count(), 0);
+}
+
+#[tokio::test]
+async fn an_answered_fallback_keeps_searxngs_failed_engines() {
+    // ScriptedEngine reports google news unresponsive on every answer.
+    let primary = scripted(Ok(Vec::new()), Ok(Vec::new()));
+    let fallback = scripted(Ok(tavily_hits()), Ok(tavily_hits()));
+
+    let outcome = search_with_fallback(&primary, &fallback, &request("q", Topic::News, None))
+        .await
+        .unwrap_or_else(|error| panic!("search failed: {error}"));
+
+    assert_eq!(urls(&outcome), vec!["https://tavily.example/1"]);
+    assert_eq!(
+        outcome.unresponsive_engines,
+        vec!["google news".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn when_the_fallback_fails_too_searxngs_answer_stands() {
+    let failing = search_with_fallback(
+        &scripted(Err(503), Err(503)),
+        &scripted(Err(401), Err(401)),
+        &request("q", Topic::General, None),
+    )
+    .await;
+    assert!(matches!(failing, Err(SearchError::Status(503))));
+
+    let empty = search_with_fallback(
+        &scripted(Ok(Vec::new()), Ok(Vec::new())),
+        &scripted(Err(429), Err(429)),
+        &request("q", Topic::General, None),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("search failed: {error}"));
+    assert!(empty.response.results.is_empty());
+}
+
+#[tokio::test]
+async fn a_fallback_answer_is_cached_like_searxngs() {
+    let primary = scripted(Err(503), Err(503));
+    let fallback = scripted(Ok(tavily_hits()), Ok(tavily_hits()));
+    let cache = SearchCache::new(CACHE_TTL, CACHE_CAPACITY);
+    let search = request("q", Topic::General, None);
+    let now = Instant::now();
+
+    for _ in 0..2 {
+        run_search(&primary, Some(&fallback), &cache, &search, now)
+            .await
+            .unwrap_or_else(|error| panic!("search failed: {error}"));
+    }
+    assert_eq!(
+        fallback.call_count(),
+        1,
+        "the second search came from the cache"
+    );
 }

@@ -28,6 +28,7 @@ base64 = ">=0.23,<0.24"
 # Pinned to the exact chromiumoxide stygian-browser 0.17.0 pins, so the CDP
 # types used for request interception are the ones the pool speaks.
 chromiumoxide = { version = "=0.9.1", default-features = false }
+chrono = { version = ">=0.4,<0.5", default-features = false, features = ["alloc"] }
 ego-tree = ">=0.11,<0.12"
 futures = ">=0.3,<0.4"
 # Same OTel line as app-agent-hub-server.

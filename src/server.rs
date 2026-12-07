@@ -38,6 +38,7 @@ use crate::search::{
     languages, result_hosts, run_search, SearchCache, SearchEngine, CACHE_CAPACITY, CACHE_TTL,
 };
 use crate::searxng_adapter::SearxngClient;
+use crate::tavily_adapter::TavilyClient;
 use crate::tool_failure::{FailureKind, ToolFailure};
 
 /// A tool's `languages` argument as SearXNG spells them; a malformed one,
@@ -67,6 +68,8 @@ fn failed(span: &tracing::Span, started: Instant, failure: ToolFailure) -> ToolF
 #[derive(Clone)]
 pub struct WebSearch {
     search_engine: Arc<dyn SearchEngine>,
+    /// Tavily, when configured: asked for what SearXNG fails or finds nothing for.
+    search_fallback: Option<Arc<dyn SearchEngine>>,
     search_cache: Arc<SearchCache>,
     http: Arc<dyn HttpFetcher>,
     page_reader: Arc<PageReader>,
@@ -135,6 +138,10 @@ impl WebSearch {
         let page_reader = Arc::new(PageReader::new(http.clone(), renderer));
         let search_engine: Arc<dyn SearchEngine> =
             Arc::new(SearxngClient::new(&config.searxng_url)?);
+        let search_fallback: Option<Arc<dyn SearchEngine>> = match &config.tavily_api_key {
+            Some(api_key) => Some(Arc::new(TavilyClient::new(api_key.clone())?)),
+            None => None,
+        };
         let search_cache = Arc::new(SearchCache::new(CACHE_TTL, CACHE_CAPACITY));
         Ok(Self {
             crawler: Arc::new(Crawler {
@@ -145,11 +152,13 @@ impl WebSearch {
             }),
             researcher: Arc::new(Researcher {
                 search_engine: search_engine.clone(),
+                search_fallback: search_fallback.clone(),
                 search_cache: search_cache.clone(),
                 reader: page_reader.clone(),
                 model,
             }),
             search_engine,
+            search_fallback,
             search_cache,
             page_reader,
             http,
@@ -195,6 +204,7 @@ impl WebSearch {
         };
         let outcome = run_search(
             self.search_engine.as_ref(),
+            self.search_fallback.as_deref(),
             &self.search_cache,
             &request,
             started,
