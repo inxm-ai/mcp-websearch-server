@@ -5,7 +5,8 @@
 # capabilities dropped, no privilege escalation, seccomp Unconfined while
 # render.enabled), and fails unless:
 #
-#   1. https://inxm.ai, a JavaScript app, comes back with at least 1,000
+#   1. JS_PAGE, a docsify page whose HTML holds no text until JavaScript
+#      fetches and renders it, comes back with at least 1,000
 #      characters more text than the same image returns with rendering off
 #      (measured in the same run, so a change to the site's static HTML
 #      cannot pass or fail this silently);
@@ -25,7 +26,7 @@ IMAGE="${1:?usage: test-render-sandbox.sh <image>}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BRIDGE_PORT=8000
 BASE_PATH=/api/mcp-websearch-server
-JS_PAGE=https://inxm.ai
+JS_PAGE="https://docsify.js.org/#/quickstart"
 # Text a render must add over the HTTP-only answer.
 MIN_RENDER_GAIN_CHARS=1000
 STARTUP_TIMEOUT_SECONDS=60
