@@ -73,9 +73,16 @@ pub enum InvalidLanguages {
 const LANGUAGE_LETTERS: usize = 2;
 const REGION_LETTERS: usize = 2;
 const ALL_LANGUAGES: &str = "all";
+const ENGLISH: &str = "en";
+/// SearXNG reads a bare `en` as `en-US` and then sends Bing no country for
+/// `us`, so Bing picks one from the server's IP (Swedish results from
+/// `swedencentral`). Bing has no worldwide English market; Great Britain is
+/// the English one closest to our European users.
+const ENGLISH_WITH_REGION: &str = "en-GB";
 
 /// One language as SearXNG spells it: `de`, `de-DE`. `_` is read as `-` and
-/// case is normalised, so `DE_de` becomes `de-DE`.
+/// case is normalised, so `DE_de` becomes `de-DE`. A bare `en` becomes
+/// `en-GB`.
 fn language(raw: &str) -> Result<String, InvalidLanguages> {
     if raw.eq_ignore_ascii_case(ALL_LANGUAGES) {
         return Err(InvalidLanguages::All);
@@ -95,6 +102,7 @@ fn language(raw: &str) -> Result<String, InvalidLanguages> {
     }
     let code = code.to_ascii_lowercase();
     match region {
+        None if code == ENGLISH => Ok(ENGLISH_WITH_REGION.to_string()),
         None => Ok(code),
         Some(region) if letters(region, REGION_LETTERS) => {
             Ok(format!("{code}-{}", region.to_ascii_uppercase()))

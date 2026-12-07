@@ -12,7 +12,7 @@ settings() {
     --show-only templates/searxng-configmap.yaml | yq -r '.data["settings.yml"]'
 }
 
-test "$(settings | yq -r '.search.default_lang')" = "en"
+test "$(settings | yq -r '.search.default_lang')" = "en-GB"
 test "$(settings --set searxng.defaultLanguage=de-DE | yq -r '.search.default_lang')" = "de-DE"
 test "$(settings | yq -r '.search.formats | join(",")')" = "html,json"
 
