@@ -145,6 +145,7 @@ fn researcher(
     urls: &[&str],
 ) -> Researcher {
     Researcher {
+        search_fallback: None,
         search_engine: Arc::new(FixedEngine {
             urls: urls.iter().map(|url| url.to_string()).collect(),
         }),
@@ -311,6 +312,7 @@ async fn research_searches_in_each_language_it_is_given() {
         languages: Mutex::new(Vec::new()),
     });
     let researcher = Researcher {
+        search_fallback: None,
         search_engine: engine.clone(),
         search_cache: Arc::new(SearchCache::new(CACHE_TTL, CACHE_CAPACITY)),
         reader: Arc::new(PageReader::new(

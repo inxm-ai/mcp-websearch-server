@@ -4,7 +4,7 @@
 //! Pure apart from the [`SearchEngine`] port; `searxng_adapter` implements it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -34,7 +34,7 @@ const PRIMARY_BACKEND: &str = "searxng";
 const FALLBACK_BACKEND: &str = "tavily";
 
 /// A SearXNG result category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     General,
     News,
@@ -255,18 +255,9 @@ pub trait SearchEngine: Send + Sync {
     ) -> Result<EngineResponse, SearchError>;
 }
 
-/// Why [`FallbackEngine`] asked its fallback: the primary's error kind, or
-/// this when the primary answered with no results.
+/// Why a query was sent to the fallback: SearXNG's error kind, or this when
+/// SearXNG answered with no results.
 pub const NO_RESULTS: &str = "no_results";
-
-/// Asks `primary` first and `fallback` when the primary fails or finds
-/// nothing. When the fallback fails too, the primary's answer stands. The
-/// current span records which backend answered (`search.backend`) and why
-/// the fallback was asked (`search.fallback_reason`).
-pub struct FallbackEngine {
-    pub primary: Arc<dyn SearchEngine>,
-    pub fallback: Arc<dyn SearchEngine>,
-}
 
 /// Why `answer` needs the fallback; `None` when it stands.
 pub fn fallback_reason(answer: &Result<EngineResponse, SearchError>) -> Option<&'static str> {
@@ -277,33 +268,81 @@ pub fn fallback_reason(answer: &Result<EngineResponse, SearchError>) -> Option<&
     }
 }
 
-#[async_trait]
-impl SearchEngine for FallbackEngine {
-    async fn query(
-        &self,
-        query: &str,
-        engine_query: EngineQuery,
-    ) -> Result<EngineResponse, SearchError> {
-        let span = tracing::Span::current();
-        let primary = self.primary.query(query, engine_query.clone()).await;
-        let Some(reason) = fallback_reason(&primary) else {
-            span.record("search.backend", PRIMARY_BACKEND);
-            return primary;
-        };
-        span.record("search.fallback_reason", reason);
-        match self.fallback.query(query, engine_query).await {
-            Ok(response) => {
-                span.record("search.backend", FALLBACK_BACKEND);
-                Ok(response)
-            }
-            Err(error) => {
-                span.record("search.backend", PRIMARY_BACKEND);
-                span.record("search.fallback_error", error.kind());
-                tracing::warn!(error = %error, "the fallback search backend failed too");
-                primary
-            }
+/// What one fallback call answers: Tavily takes no language, so every
+/// language's query in a category and range shares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FallbackKey {
+    pub category: Category,
+    pub time_range: Option<TimeRange>,
+}
+
+impl FallbackKey {
+    pub fn of(engine_query: &EngineQuery) -> Self {
+        Self {
+            category: engine_query.category,
+            time_range: engine_query.time_range,
         }
     }
+}
+
+/// The distinct fallback calls a search's answers need, in first-seen order.
+pub fn fallback_keys<'a>(
+    answers: impl IntoIterator<Item = (&'a EngineQuery, &'a Result<EngineResponse, SearchError>)>,
+) -> Vec<FallbackKey> {
+    let mut keys = Vec::new();
+    for (engine_query, answer) in answers {
+        let key = FallbackKey::of(engine_query);
+        if fallback_reason(answer).is_some() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// Asks `fallback` once per key, each under its own span.
+async fn run_fallback(
+    fallback: &dyn SearchEngine,
+    query: &str,
+    keys: Vec<FallbackKey>,
+) -> HashMap<FallbackKey, Result<EngineResponse, SearchError>> {
+    let answers = futures::future::join_all(keys.iter().map(|key| {
+        let span = tracing::info_span!(
+            "search.fallback_query",
+            otel.status_code = field::Empty,
+            error.type = field::Empty,
+            search.backend = FALLBACK_BACKEND,
+            search.category = key.category.as_searxng(),
+            search.result_count = field::Empty,
+            search.result_hosts = field::Empty,
+        );
+        let engine_query = EngineQuery {
+            category: key.category,
+            time_range: key.time_range,
+            language: None,
+        };
+        let record = span.clone();
+        async move {
+            let answer = fallback.query(query, engine_query).await;
+            match &answer {
+                Ok(response) => {
+                    record.record("search.result_count", response.results.len());
+                    record.record(
+                        "search.result_hosts",
+                        result_hosts(response.results.iter().map(|result| result.url.as_str())),
+                    );
+                }
+                Err(error) => {
+                    record.record("otel.status_code", "ERROR");
+                    record.record("error.type", error.kind());
+                    tracing::warn!(error = %error, "the fallback search backend failed");
+                }
+            }
+            answer
+        }
+        .instrument(span)
+    }))
+    .await;
+    keys.into_iter().zip(answers).collect()
 }
 
 /// The date part of an ISO-8601 timestamp, when it looks like one.
@@ -518,12 +557,14 @@ pub struct SearchOutcome {
     pub unresponsive_engines: Vec<String>,
 }
 
-/// Runs `request` against `engine`, answering from `cache` when it can. A
-/// search fails only when every category query fails; complete, non-empty
-/// answers are cached. `request.languages` must already be checked with
+/// Runs `request` against `engine`, answering from `cache` when it can.
+/// Queries `engine` fails or finds nothing for go to `fallback`, once per
+/// category and range however many languages need it. A search fails only
+/// when every query fails on both; complete, non-empty answers are cached. `request.languages` must already be checked with
 /// [`languages`]; each is searched, and their results interleaved.
 pub async fn run_search(
     engine: &dyn SearchEngine,
+    fallback: Option<&dyn SearchEngine>,
     cache: &SearchCache,
     request: &SearchRequest,
     now: Instant,
@@ -590,12 +631,26 @@ pub async fn run_search(
                 .instrument(span.clone())
         }))
         .await;
-    let failed_queries = answers.iter().filter(|answer| answer.is_err()).count();
+    let fallback_answers = match fallback {
+        Some(fallback) => {
+            run_fallback(
+                fallback,
+                &key.query,
+                fallback_keys(queries.iter().map(|(_, query)| query).zip(&answers)),
+            )
+            .await
+        }
+        None => HashMap::new(),
+    };
+
     let mut responses = Vec::new();
     let mut results_by_pass: Vec<Vec<EngineResult>> = vec![Vec::new(); passes.len()];
+    let mut failed_queries = 0;
     let mut last_error = None;
-    for (((pass, _), span), answer) in queries.iter().zip(&spans).zip(answers) {
-        match answer {
+    for (((pass, engine_query), span), answer) in queries.iter().zip(&spans).zip(answers) {
+        let reason = fallback_reason(&answer);
+        // SearXNG's own diagnostics stay on its span whoever answers.
+        let primary_ok = match answer {
             Ok(response) => {
                 span.record("search.result_count", response.results.len());
                 span.record(
@@ -613,16 +668,42 @@ pub async fn run_search(
                 span.record("search.engines.failed", failed_engines(&response));
                 results_by_pass[*pass].extend(response.results.iter().cloned());
                 responses.push(response);
+                true
             }
             Err(error) => {
                 span.record("otel.status_code", "ERROR");
                 span.record("error.type", error.kind());
                 tracing::warn!(parent: span, error = %error, "a search category query failed");
                 last_error = Some(error);
+                false
+            }
+        };
+        let fallback_answer =
+            reason.and_then(|_| fallback_answers.get(&FallbackKey::of(engine_query)));
+        if let Some(reason) = reason.filter(|_| fallback.is_some()) {
+            span.record("search.fallback_reason", reason);
+        }
+        match fallback_answer {
+            Some(Ok(response)) => {
+                span.record("search.backend", FALLBACK_BACKEND);
+                results_by_pass[*pass].extend(response.results.iter().cloned());
+            }
+            Some(Err(error)) => {
+                span.record("search.backend", PRIMARY_BACKEND);
+                span.record("search.fallback_error", error.kind());
+                if !primary_ok {
+                    failed_queries += 1;
+                }
+            }
+            None => {
+                span.record("search.backend", PRIMARY_BACKEND);
+                if !primary_ok {
+                    failed_queries += 1;
+                }
             }
         }
     }
-    if responses.is_empty() {
+    if failed_queries == queries.len() {
         if let Some(error) = last_error {
             return Err(error);
         }

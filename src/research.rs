@@ -190,6 +190,7 @@ pub fn drop_unknown_citations(report: &str, source_count: usize) -> String {
 /// The ports one research call uses.
 pub struct Researcher {
     pub search_engine: Arc<dyn SearchEngine>,
+    pub search_fallback: Option<Arc<dyn SearchEngine>>,
     pub search_cache: Arc<SearchCache>,
     pub reader: Arc<PageReader>,
     pub model: Arc<dyn ChatModel>,
@@ -234,6 +235,7 @@ impl Researcher {
             async move {
                 run_search(
                     self.search_engine.as_ref(),
+                    self.search_fallback.as_deref(),
                     &self.search_cache,
                     &search,
                     Instant::now(),
