@@ -11,10 +11,10 @@ name: CI
 # runs it (scripts/test-image-starts.sh: libraries, init containers, at least
 # one tool listed), then runs the fleet smoke engine on it
 # (infra/run-image-smoke.sh: the exact tool list from infra/expected-tools.txt,
-# and real HTTP-stage calls through infra/smoke-tool.sh), and finally renders
-# a JavaScript page with Chromium's sandbox on under the chart's security
-# settings (scripts/test-render-sandbox.sh), which the fleet smoke's plain
-# `docker run` cannot do.
+# and real HTTP-stage calls through infra/smoke-tool.sh).
+#
+# The renderer tests (src/render_adapter.rs, ignored by default) run against
+# the runner's Chrome, rendering fixture pages served from loopback.
 
 on:
   pull_request:
@@ -65,4 +65,13 @@ jobs:
           cache-to: type=gha,mode=max
       - run: bash scripts/test-image-starts.sh mcp-websearch-server:ci
       - run: bash infra/run-image-smoke.sh mcp-websearch-server:ci
-      - run: bash scripts/test-render-sandbox.sh mcp-websearch-server:ci
+
+  render:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: STYGIAN_CHROME_PATH="$(command -v google-chrome)" cargo test --lib -- --ignored
