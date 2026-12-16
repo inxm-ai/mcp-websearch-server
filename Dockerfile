@@ -17,7 +17,7 @@ RUN cargo build --release --locked
 # digest, and Dependabot opens a PR when `latest` moves, so the check runs on
 # the new bridge before it deploys. The reference stays literal because
 # Dependabot doesn't read it through ARG variables.
-FROM ghcr.io/inxm-ai/enterprise-mcp-bridge:latest@sha256:d6979301aefea58c94a42d82839dc6502db8e78a22b1e1c81c9301321220fbad
+FROM ghcr.io/inxm-ai/enterprise-mcp-bridge:latest@sha256:7b740732950935cf0c6b828ef70febfd39ac30a1eb0bdf0ced22f9473e999cbd
 # Chromium for the render stage of `extract` and the crawlers (stygian-browser
 # drives it over CDP). Debian's package follows the security updates of the
 # bridge's base release; fonts-liberation gives pages a usable default font.
