@@ -59,10 +59,8 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: {{ .Values.service.port }}
-          {{- with .Values.securityContext }}
           securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- toYaml (merge (deepCopy .Values.securityContext) (dict "seccompProfile" (dict "type" (ternary "Unconfined" "RuntimeDefault" .Values.render.enabled)))) | nindent 12 }}
           resources:
             {{- include "mcp-websearch-server-chart.resources" . | trim | nindent 12 }}
           env:
