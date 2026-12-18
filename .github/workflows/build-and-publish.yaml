@@ -10,10 +10,14 @@ name: Build and publish
 #   chart  oci://ghcr.io/inxm-ai/charts/mcp-websearch-server at its Chart.yaml
 #          version, from main only.
 #
-# Other registries copy the image (same digest) and the chart from GHCR
-# themselves, on their own schedule; nothing here pushes to them. This repo
-# is public, so it publishes with GITHUB_TOKEN only, reads no other secrets,
-# and deploys nothing.
+# The same image (same digest) and chart are also pushed to ACR through
+# lz-azure's push-to-acr.yml and to ECR through lz-aws's push-to-ecr.yml, from
+# main (inxm-ai/lz-infra#55; docs/publishing.md in lz-azure and lz-aws); only
+# those push jobs sign in to a cloud. After the ACR push, release-bot pins the
+# new build in the platform bundle (inxm-ai/app-inxm-platform). Publishing to
+# the clouds needs this repo on inxm-ai/lz-infra's publisher list
+# (config/publishers.yaml); until it is, the "Check onboarding" job fails with
+# the fix, before anything is built or pushed.
 #
 # Pull requests run ci.yaml and harness.yaml on their own.
 
@@ -39,9 +43,28 @@ jobs:
   harness:
     uses: ./.github/workflows/harness.yaml
 
+  # lz-infra's onboarding sets both variables when the repo is on its
+  # publisher list; without them the pushes could only fail at sign-in.
+  onboarded:
+    name: Check onboarding
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check this repo is on lz-infra's publisher list
+        env:
+          ACR_PUBLISH_CLIENT_ID: ${{ vars.ACR_PUBLISH_CLIENT_ID }}
+          PUBLISH_ARTIFACTS: ${{ vars.PUBLISH_ARTIFACTS }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          if [[ -n "${ACR_PUBLISH_CLIENT_ID}" && -n "${PUBLISH_ARTIFACTS}" ]]; then
+            echo "${REPO} is onboarded: ${PUBLISH_ARTIFACTS}"
+            exit 0
+          fi
+          echo "::error::${REPO} isn't onboarded for publishing yet, so nothing was built or pushed. Add it to config/publishers.yaml in inxm-ai/lz-infra (charts: [${REPO}], images: [${REPO}]) and merge; onboarding then sets ACR_PUBLISH_CLIENT_ID and PUBLISH_ARTIFACTS on this repo. Re-run this workflow afterwards."
+          exit 1
+
   build:
     name: Build image and package chart
-    needs: [ci, harness]
+    needs: [ci, harness, onboarded]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -175,3 +198,40 @@ jobs:
           set -euo pipefail
           helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<<"${GH_TOKEN}"
           helm push chart/*.tgz "${CHART_REGISTRY}"
+
+  # ACR_PUBLISH_CLIENT_ID is set by lz-infra's onboarding.
+  push-acr:
+    name: Push to ACR
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    permissions:
+      id-token: write
+    uses: inxm-ai/lz-azure/.github/workflows/push-to-acr.yml@main
+    with:
+      azure-client-id: ${{ vars.ACR_PUBLISH_CLIENT_ID }}
+      chart-artifact: chart
+      image-artifact: image
+      image-name: mcp-websearch-server
+
+  push-ecr:
+    name: Push to ECR
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    permissions:
+      id-token: write
+    uses: inxm-ai/lz-aws/.github/workflows/push-to-ecr.yml@main
+    with:
+      chart-artifact: chart
+      image-artifact: image
+      image-name: mcp-websearch-server
+
+  # Pins what was just published in the platform bundle (inxm-ai/app-inxm-platform):
+  # release-bot opens a pull request there; merging it rolls the new build out.
+  pin-in-platform:
+    name: Pin in the platform bundle
+    needs: push-acr
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: inxm-ai/app-inxm-platform/.github/workflows/bump-service.yml@main
+    with:
+      service: mcp-websearch-server
+    secrets: inherit
