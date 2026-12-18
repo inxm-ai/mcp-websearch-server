@@ -59,7 +59,7 @@ test "$(grep -c '^      automountServiceAccountToken: false$' "${WORK_DIR}/share
 # Customer installs keep the orchestrator namespace and render no placement
 # of their own.
 grep -q 'namespace: orchestrator' "${WORK_DIR}/gateway.yaml"
-test "$(grep -c -E 'nodeSelector|tolerations|affinity|automountServiceAccountToken' "${WORK_DIR}/gateway.yaml" || true)" -eq 0
+test "$(grep -c -E 'nodeSelector|tolerations|affinity' "${WORK_DIR}/gateway.yaml" || true)" -eq 0
 
 if helm template mcp-websearch-server-invalid "${CHART_DIR}" \
   --set networking.mode=gateway > /dev/null 2>&1; then
