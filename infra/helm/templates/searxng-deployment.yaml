@@ -21,6 +21,10 @@ spec:
       {{- if not (kindIs "invalid" .Values.automountServiceAccountToken) }}
       automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.searxng.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -54,6 +58,10 @@ spec:
               mountPath: /etc/searxng/settings.yml
               subPath: settings.yml
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: /var/cache/searxng
           readinessProbe:
             httpGet:
               path: /healthz
@@ -70,6 +78,10 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
         - name: settings
           configMap:
             name: {{ include "mcp-websearch-server-chart.searxngName" . }}

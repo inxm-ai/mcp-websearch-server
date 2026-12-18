@@ -86,10 +86,20 @@ searxng:
     - bing news
     - google news
     - yahoo
-  # SearXNG's pod and container security settings, empty by default. INXM's
-  # shared space sets ones that pass Pod Security "restricted".
-  podSecurityContext: {}
-  securityContext: {}
+  # SearXNG's pod and container security settings: Pod Security "restricted".
+  # It writes only /tmp and /var/cache/searxng (emptyDirs). Override for
+  # other ids.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 977
+    runAsGroup: 977
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
   resources:
     requests:
       cpu: 50m
@@ -153,10 +163,30 @@ resources:
     cpu: 500m
     memory: 1Gi
 
-# Whether the server's and SearXNG's pods get a Kubernetes API token.
-# Unset by default, so customer installs keep Kubernetes' behaviour; INXM's
-# shared space sets false, as its controller requires of every pod.
-automountServiceAccountToken: null
+# Pod and container security settings of the server that pass Pod Security
+# "restricted" (the image runs as 10001, see the Dockerfile). It writes only
+# /tmp, /home/websearch (emptyDirs) and /data. Override for other ids.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+  # seccompProfile is the chart's: RuntimeDefault, and Unconfined while
+  # render.enabled. Chromium's sandbox creates user namespaces, which the
+  # runtime's default profile forbids; Chromium then puts each renderer under
+  # its own, stricter seccomp filter. Without this it does not start and
+  # nothing renders. Set one here to decide yourself.
+
+# Neither the server nor SearXNG calls the Kubernetes API: no token is mounted.
+automountServiceAccountToken: false
+
+# Secrets for pulling the images from a private registry.
+imagePullSecrets: []
 
 # Where the server's and SearXNG's pods run (affinity: the server's only).
 # Empty by default; INXM's shared space sets its own node pool.
