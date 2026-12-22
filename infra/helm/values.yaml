@@ -63,7 +63,7 @@ searxng:
   url: ""
   image:
     repository: searxng/searxng
-    tag: "2026.12.6-760026281"
+    tag: "2026.12.18-f1f69fe65"
     pullPolicy: IfNotPresent
   port: 8080
   # The language every search runs in; the tools take none (their schemas
