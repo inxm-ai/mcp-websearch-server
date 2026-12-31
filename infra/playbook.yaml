@@ -31,25 +31,11 @@
     # published after CI and the harness passed (inxm-ai/lz-infra#55), at
     # extra_docker_image_tag (the commit, set by lz-aws 004) or latest.
 
-    - name: Package the Helm chart
-      command: >
-        helm package /tmp/mcp-websearch-server/infra/helm
-      args:
-        chdir: /tmp
-
-    - name: Check contents of /tmp directory
-      command: ls -la /tmp
-      register: tmp_contents
-
-    - name: Print contents of /tmp directory
-      debug:
-        var: tmp_contents.stdout_lines
-
     - name: Deploy Helm chart
       command: >
         helm upgrade --install mcp-websearch-server
         --kubeconfig {{ kubeconfig_path | default('/home/runner/.kube/config') }}
-        /tmp/mcp-websearch-server-0.0.1.tgz
+        /tmp/mcp-websearch-server/infra/helm
         --set env.HOSTNAME={{hostname}}
         --set env.AUTH_BASE_URL="https://{{auth_base_url}}"
         --set env.AUTH_PROVIDER="keycloak"
